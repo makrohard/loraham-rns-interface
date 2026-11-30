@@ -9,7 +9,7 @@ hardware behind lhpc's back.
 
 Upstream's own guard is the constructor argument `require_shared_instance`. We cannot pass
 it without patching lxmd/NomadNet/Sideband (out of scope), and it does not cover every case:
-when the instance's address is taken but nothing answers there, a Reticulum on this config
+when the instance's address is bound but not listening, a Reticulum on this config
 runs standalone and brings the config's interfaces (the radio) up. So this wrapper checks
 from outside and constructs no Reticulum at all: it proves the owner's shared instance
 accepts a connection and answers an RPC call with the config dir's key, then execs the client.
@@ -37,7 +37,7 @@ def instance_address(configdir, timeout=0.0):
     RPC key; None otherwise, after waiting up to `timeout` seconds.
 
     The check runs in a CHILD process and never constructs a Reticulum: one on the owner's
-    config would bring the radio up when the address is taken but silent. It reads the
+    config would bring the radio up when the address is bound but not listening. It reads the
     config's `[reticulum]` section as RNS does (shared_instance_type, the ports,
     instance_name), connects to the instance's socket (an RPC alone is no instance a
     client can attach to) and asks the RPC for its interface stats. RNS authenticates

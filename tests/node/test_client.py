@@ -391,7 +391,7 @@ def _rpc_answering(address, cfg, answer):
 
 
 @pytest.mark.parametrize("case", ["no-instance-socket", "no-stats"])
-def test_an_rpc_answer_without_the_instance_socket_is_not_the_owner(tmp_path, monkeypatch, case):
+def test_both_instance_socket_and_authenticated_stats_are_required(tmp_path, monkeypatch, case):
     """The owner is a listening instance socket AND an RPC that answers its stats with the
     config dir's key. An RPC alone is no instance a client can attach to; an answer that is
     not stats (RNS 1.6.1 returns None on a refused call) is no owner either."""

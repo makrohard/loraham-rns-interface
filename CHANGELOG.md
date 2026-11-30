@@ -1,6 +1,6 @@
 # 0.4.2
 - loraham-rns-client: the check no longer brings the config's interfaces (the radio) up when the
-  instance's address is taken but does not answer.
+  instance's address is taken but not accepting connections.
 
 # 0.4.1
 - `LoRaDaemonInterface` logs: a send after a timed-out CAD wait (TX_RESULT flag 0x04) is RF-log
