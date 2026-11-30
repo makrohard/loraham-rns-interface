@@ -7,16 +7,17 @@ and that config declares the LoRa interface. So a client started while `rns` is 
 does not fail: it becomes the owner and initialises the radio itself, taking the
 hardware behind lhpc's back.
 
-Upstream's own guard is `Reticulum(require_shared_instance=True)`, a CONSTRUCTOR
-argument. We cannot pass it without patching lxmd/NomadNet/Sideband, and patching
-upstream is out of scope, so this wrapper enforces the same precondition from outside:
-prove the owner's shared instance answers with the config dir's RPC key, then exec the client.
+Upstream's own guard is the constructor argument `require_shared_instance`. We cannot pass
+it without patching lxmd/NomadNet/Sideband (out of scope), and it does not cover every case:
+when the instance's address is taken but nothing answers there, a Reticulum on this config
+runs standalone and brings the config's interfaces (the radio) up. So this wrapper checks
+from outside and constructs no Reticulum at all: it proves the owner's shared instance
+accepts a connection and answers an RPC call with the config dir's key, then execs the client.
 
 HONEST LIMIT: this closes the window that matters in practice (client started with no
 owner running — the manual command, a client restarted outside lhpc, a stale unit), but
 it is not atomic. If `rns` dies between the check and the client's own Reticulum
-init, that client can still take ownership. Removing that race needs the constructor
-argument, i.e. upstream support.
+init, that client can still take ownership. Removing that race needs upstream support.
 """
 
 import argparse
@@ -35,23 +36,42 @@ def instance_address(configdir, timeout=0.0):
     "127.0.0.1:<shared_instance_port>") when it is there and answers with that directory's
     RPC key; None otherwise, after waiting up to `timeout` seconds.
 
-    The check runs in a CHILD process (its own instance must not survive into the
-    exec'd client): it constructs Reticulum with `require_shared_instance=True`, which
-    raises when nothing listens on the instance's socket, and then asks the instance for
-    its interface stats over the RPC. RNS authenticates that call with the key derived
-    from `configdir` (its identity or its `rpc_key`), so a plain listener on the
-    instance's address, or an instance of another config dir, is refused: the call
-    raises (rns 1.5.5) or returns None (rns 1.6.1 catches it); only a dict or list passes. SIGALRM after
-    PROBE_S ends a probe that a listener keeps waiting (the subprocess timeout is the outer bound).
+    The check runs in a CHILD process and never constructs a Reticulum: one on the owner's
+    config would bring the radio up when the address is taken but silent. It reads the
+    config's `[reticulum]` section as RNS does (shared_instance_type, the ports,
+    instance_name), connects to the instance's socket (an RPC alone is no instance a
+    client can attach to) and asks the RPC for its interface stats. RNS authenticates
+    that call with the key of `configdir` (a valid hex `rpc_key`, else its identity), so
+    a plain listener on the instance's address, or an instance of another config dir, is
+    refused; only a dict or list answer passes. SIGALRM after PROBE_S ends a probe that a
+    listener keeps waiting (the subprocess timeout is the outer bound).
     """
     probe = (
-        "import signal, sys, RNS\n"
+        "import signal, sys\n"
         "signal.alarm(int(sys.argv[2]))\n"
         "try:\n"
-        "    RNS.Reticulum(configdir=sys.argv[1], require_shared_instance=True)\n"
-        "    rns = RNS.Reticulum.get_instance()\n"
-        "    ok = rns.is_connected_to_shared_instance and isinstance(rns.get_interface_stats(), (dict, list))\n"
-        "    where = f'AF_UNIX rns/{rns.local_socket_path}' if rns.use_af_unix else f'127.0.0.1:{rns.local_interface_port}'\n"
+        "    import socket, multiprocessing.connection as mc, RNS\n"
+        "    from RNS.vendor import platformutils, umsgpack\n"
+        "    from RNS.vendor.configobj import ConfigObj\n"
+        "    d = sys.argv[1]\n"
+        "    conf = ConfigObj(d + '/config').get('reticulum', {})\n"
+        "    if str(conf.get('shared_instance_type', '')).lower() == 'tcp' or not platformutils.use_af_unix():\n"
+        "        port = int(conf.get('shared_instance_port', 37428))\n"
+        "        fam, inst, rpc = socket.AF_INET, ('127.0.0.1', port), ('127.0.0.1', int(conf.get('instance_control_port', 37429)))\n"
+        "        where = f'127.0.0.1:{port}'\n"
+        "    else:\n"
+        "        name = str(conf.get('instance_name', 'default'))\n"
+        "        fam, inst, rpc = socket.AF_UNIX, f'\\0rns/{name}', f'\\0rns/{name}/rpc'\n"
+        "        where = f'AF_UNIX rns/{name}'\n"
+        "    with socket.socket(fam) as s:\n"
+        "        s.connect(inst)\n"
+        "    try:\n"
+        "        key = bytes.fromhex(conf['rpc_key'])\n"
+        "    except (KeyError, TypeError, ValueError):\n"
+        "        key = RNS.Identity.full_hash(RNS.Identity.from_file(d + '/storage/transport_identity').get_private_key())\n"
+        "    with mc.Client(rpc, family='AF_INET' if fam == socket.AF_INET else 'AF_UNIX', authkey=key) as conn:\n"
+        "        conn.send_bytes(umsgpack.packb({'get': 'interface_stats'}))\n"
+        "        ok = isinstance(umsgpack.unpackb(conn.recv_bytes()), (dict, list))\n"
         "except Exception as exc:\n"
         "    sys.stderr.write(str(exc)[:200]); sys.exit(1)\n"
         f"print('{ADDRESS}' + where, flush=True)\n"

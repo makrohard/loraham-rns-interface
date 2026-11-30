@@ -10,15 +10,21 @@ import threading
 
 import pytest
 
-OWNER = "import sys, threading, RNS\nRNS.Reticulum(configdir=sys.argv[1])\nprint('up', flush=True)\nthreading.Event().wait()\n"
+# loglevel: RNS logs to stdout, where `_owner` reads the "up" line (an invalid rpc_key logs an error first)
+OWNER = ("import sys, threading, RNS\nRNS.Reticulum(configdir=sys.argv[1], loglevel=RNS.LOG_CRITICAL)\n"
+         "print('up', flush=True)\nthreading.Event().wait()\n")
 
 
-def _configdir(tmp_path, name, instance, tcp=None):
-    """A config dir of its own; `tcp` = (instance port, RPC port) makes its instance a TCP one."""
+def _configdir(tmp_path, name, instance, tcp=None, rpc_key=None):
+    """A config dir of its own with its identity, as an owner's dir has once it ran (RNS derives
+    the RPC key from it); `tcp` = (instance port, RPC port) makes its instance a TCP one."""
+    import RNS
+
     cfg = tmp_path / name
-    cfg.mkdir()
+    (cfg / "storage").mkdir(parents=True)
+    RNS.Identity().to_file(str(cfg / "storage" / "transport_identity"))
     extra = (f"  shared_instance_type = tcp\n  shared_instance_port = {tcp[0]}\n  instance_control_port = {tcp[1]}\n"
-             if tcp else "")
+             if tcp else "") + (f"  rpc_key = {rpc_key}\n" if rpc_key else "")
     (cfg / "config").write_text(f"[reticulum]\n  share_instance = Yes\n  instance_name = {instance}\n{extra}\n[interfaces]\n")
     return cfg
 
@@ -256,3 +262,148 @@ def test_a_host_rns_cannot_reach_is_a_usage_error_and_nothing_is_probed(tmp_path
     with pytest.raises(SystemExit) as exc:
         _run(monkeypatch, _isolated_configdir(tmp_path), "--host", "192.0.2.1")
     assert (exc.value.code, probed) == (2, [])
+
+
+def _marker_configdir(tmp_path, family, marker_port):
+    """A config dir that has never run (no identity yet) whose `[interfaces]` holds an ENABLED
+    TCP client to `marker_port`: any Reticulum that brings this config's interfaces up dials
+    it inside its constructor (TCPClientInterface starts synchronously). Returns (cfg, the
+    instance's address as (family, address))."""
+    import uuid
+
+    name = f"lhpc-test-{uuid.uuid4().hex}"
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    if family == "tcp":
+        port, rpc = _free_ports(2)
+        extra = f"  shared_instance_type = tcp\n  shared_instance_port = {port}\n  instance_control_port = {rpc}\n"
+        address = (socket.AF_INET, ("127.0.0.1", port))
+    else:
+        extra, address = "", (socket.AF_UNIX, f"\0rns/{name}")
+    (cfg / "config").write_text(
+        f"[reticulum]\n  share_instance = Yes\n  instance_name = {name}\n{extra}\n[interfaces]\n"
+        f"  [[Marker]]\n    type = TCPClientInterface\n    enabled = yes\n"
+        f"    target_host = 127.0.0.1\n    target_port = {marker_port}\n")
+    return cfg, address
+
+
+@contextlib.contextmanager
+def _marker():
+    """A listener standing in for the radio: `dialled()` says whether a connection is pending
+    (select with timeout 0: the dial completed before the dialling process went on)."""
+    with socket.socket() as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(4)
+        yield srv.getsockname()[1], lambda: bool(select.select([srv], [], [], 0)[0])
+
+
+def _assert_an_owner_on_the_same_config_dials_and_writes(cfg, dialled):
+    """The anchor of the absences above: a real owner on the same config dir brings the Marker
+    up and writes its identity, so the client's 'nothing dialled, nothing written' means
+    something."""
+    with _owner(cfg):
+        assert dialled(), "the owner on this config must dial the Marker"
+        assert (cfg / "storage" / "transport_identity").exists()
+
+
+@pytest.mark.parametrize("family", ["tcp", "unix"])
+def test_a_held_instance_address_brings_no_interface_up(tmp_path, monkeypatch, family):
+    """The instance's address is taken but nothing answers there (bound, not listening: a node
+    starting or hung, a stale process on the port). A Reticulum on the owner's config runs
+    standalone then and brings the radio up; the client's check must not, and refuses."""
+    with _marker() as (marker_port, dialled):
+        cfg, (fam, address) = _marker_configdir(tmp_path, family, marker_port)
+        with socket.socket(fam) as hold:
+            hold.bind(address)
+            assert _run(monkeypatch, cfg) == (3, None)
+            assert not dialled(), "the check brought the config's interfaces up"
+            assert not (cfg / "storage").exists(), "the check wrote into the owner's config dir"
+        _assert_an_owner_on_the_same_config_dials_and_writes(cfg, dialled)
+
+
+@pytest.mark.parametrize("family", ["tcp", "unix"])
+def test_an_absent_owner_s_config_dir_is_left_untouched(tmp_path, monkeypatch, family):
+    """No owner, the address free: refused, nothing dialled, nothing written into the owner's dir."""
+    with _marker() as (marker_port, dialled):
+        cfg, _ = _marker_configdir(tmp_path, family, marker_port)
+        assert _run(monkeypatch, cfg) == (3, None)
+        assert not dialled(), "the check brought the config's interfaces up"
+        assert not (cfg / "storage").exists(), "the check wrote into the owner's config dir"
+        _assert_an_owner_on_the_same_config_dials_and_writes(cfg, dialled)
+
+
+def test_only_the_node_runner_constructs_a_reticulum():
+    """A Reticulum on the owner's config, anywhere but the node runner, can bring the radio up
+    behind lhpc's back (a held instance address makes it standalone). Matched as text, so a
+    constructor inside a string (the client's probe) counts too."""
+    import pathlib
+    import re
+
+    root = pathlib.Path(__file__).resolve().parents[2]
+    found = sorted(str(path.relative_to(root))
+                   for top in ("loraham_rns", "interfaces", "plugins", "scripts")
+                   for path in (root / top).rglob("*.py")
+                   if re.search(r"\bReticulum\s*\(", path.read_text()))
+    assert found == ["loraham_rns/node.py"]
+
+
+@pytest.mark.parametrize("valid", [True, False], ids=["valid", "invalid"])
+def test_the_rpc_key_is_the_one_the_owner_uses(tmp_path, monkeypatch, valid):
+    """`rpc_key` in the config is the owner's RPC key when it is valid hex; otherwise RNS falls
+    back to the identity's key. The client asks with the same key, so it runs either way."""
+    import uuid
+
+    key = os.urandom(32).hex() if valid else "zz"
+    cfg = _configdir(tmp_path, "cfg", f"lhpc-test-{uuid.uuid4().hex}", rpc_key=key)
+    with _owner(cfg):
+        assert _run(monkeypatch, cfg, "--wait", "10") == (None, ["/bin/true"])
+
+
+@contextlib.contextmanager
+def _rpc_answering(address, cfg, answer):
+    """An RPC server on `address` with the key of `cfg`'s identity that answers every call with
+    `answer`, on RNS's wire (msgpack in send_bytes/recv_bytes). Its thread is a daemon that
+    nothing joins: closing the Listener does not end a blocked accept(), so the address stays
+    bound until the process exits and each test needs an address of its own."""
+    import multiprocessing.connection
+
+    import RNS
+    from RNS.vendor import umsgpack
+
+    identity = RNS.Identity.from_file(str(cfg / "storage" / "transport_identity"))
+    listener = multiprocessing.connection.Listener(
+        address, family="AF_UNIX", authkey=RNS.Identity.full_hash(identity.get_private_key()))
+
+    def serve():
+        while True:
+            try:
+                with listener.accept() as conn:
+                    umsgpack.unpackb(conn.recv_bytes())
+                    conn.send_bytes(umsgpack.packb(answer))
+            except Exception:  # a closed listener or a refused caller: stop serving
+                return
+
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        yield
+    finally:
+        listener.close()
+
+
+@pytest.mark.parametrize("case", ["no-instance-socket", "no-stats"])
+def test_an_rpc_answer_without_the_instance_socket_is_not_the_owner(tmp_path, monkeypatch, case):
+    """The owner is a listening instance socket AND an RPC that answers its stats with the
+    config dir's key. An RPC alone is no instance a client can attach to; an answer that is
+    not stats (RNS 1.6.1 returns None on a refused call) is no owner either."""
+    import uuid
+
+    name = f"lhpc-test-{uuid.uuid4().hex}"
+    cfg = _configdir(tmp_path, "cfg", name)
+    with contextlib.ExitStack() as stack:
+        if case == "no-stats":
+            srv = stack.enter_context(socket.socket(socket.AF_UNIX))
+            srv.bind(f"\0rns/{name}")
+            srv.listen(4)
+        stack.enter_context(_rpc_answering(f"\0rns/{name}/rpc", cfg,
+                                           {"interfaces": []} if case == "no-instance-socket" else None))
+        assert _run(monkeypatch, cfg) == (3, None)
