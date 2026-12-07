@@ -16,7 +16,7 @@ import RNS
 from .duty import DutyAccount, DutyError
 from .framing import FRAMED_MTU, Reassembler, frame, rnode_preamble
 from .profiles import resolve
-from .radio import MAX_PAYLOAD, RadioError
+from .radio import CRC_ERROR, MAX_PAYLOAD, RadioError
 from .rflog import RfLog, parse_switch
 from .spibus import SpiBus, SpiBusError
 from .sx126x import SX1262
@@ -174,6 +174,7 @@ class LoRaSPIInterface(RNS.Interfaces.Interface.Interface):
         self._tx_queue = deque()
         self._tx_dropped = 0
         self._tx_oversize = 0
+        self.rx_crc_drops = 0
         self._tx_event = threading.Event()
         self._tx_active = threading.Event()
         # Held across a COMPLETE radio operation (poll+read, or the whole TX
@@ -298,6 +299,10 @@ class LoRaSPIInterface(RNS.Interfaces.Interface.Interface):
                     if self._tx_active.is_set():
                         continue          # TX took the radio while we waited
                     got = self.radio.poll_rx()
+                if got is CRC_ERROR:
+                    self.rx_crc_drops += 1
+                    RNS.log(f"{self} dropped a frame with a bad CRC ({self.rx_crc_drops} so far)", RNS.LOG_NOTICE)
+                    continue
                 if got:
                     data, rssi, snr = got
                     self.last_rssi, self.last_snr = rssi, snr

@@ -11,7 +11,7 @@ damage the module.
 
 import time
 
-from .radio import MAX_PAYLOAD, Radio, RadioError
+from .radio import CRC_ERROR, MAX_PAYLOAD, Radio, RadioError
 
 CMD_SET_SLEEP, CMD_SET_STANDBY, CMD_SET_TX, CMD_SET_RX = 0x84, 0x80, 0x83, 0x82
 CMD_WRITE_REGISTER, CMD_READ_REGISTER = 0x0D, 0x1D
@@ -217,7 +217,7 @@ class SX1262(Radio):
             return None
         self.cmd(CMD_CLEAR_IRQ_STATUS, (irq >> 8) & 0xFF, irq & 0xFF)
         if irq & IRQ_CRC_ERR:
-            return None
+            return CRC_ERROR
         st = self.query(CMD_GET_RX_BUFFER_STATUS, 2)
         length, start = st[0], st[1]
         data = self.query(CMD_READ_BUFFER, length, start)

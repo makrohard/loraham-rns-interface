@@ -1,5 +1,5 @@
-"""The direct-SPI interface's limits towards RNS: a bounded outbound queue and a fixed
-hardware MTU that leaves room for the IFAC bytes."""
+"""The direct-SPI interface's limits towards RNS: a bounded outbound queue, a fixed hardware MTU
+that leaves room for the IFAC bytes, and a counted, logged drop of a frame with a bad CRC."""
 
 
 def test_the_outbound_queue_is_bounded():
@@ -43,3 +43,32 @@ def test_the_mtu_leaves_room_for_the_ifac_bytes():
 
     assert LoRaSPIInterface.DEFAULT_IFAC_SIZE == 8
     assert MAX_PAYLOAD - LoRaSPIInterface.DEFAULT_IFAC_SIZE == 247
+
+
+def test_a_frame_with_a_bad_crc_is_counted_and_logged(tmp_path, monkeypatch):
+    """The SPI drivers report a bad CRC apart from silence; the RX loop counts each one and logs the
+    running count, and passes nothing of it on to RNS."""
+    import RNS
+    from spi_interface import FakeRadio, bare_interface
+
+    from loraham_rns.interface import LoRaSPIInterface
+    from loraham_rns.radio import CRC_ERROR
+
+    heard = [CRC_ERROR, CRC_ERROR, (b"ok", -70.0, 9.0)]
+
+    class _Polls(FakeRadio):
+        def poll_rx(self):
+            return heard.pop(0) if heard else None
+    iface = bare_interface(tmp_path, _Polls(heard=None, confirm=True))
+    logs = []
+    monkeypatch.setattr(RNS, "log", lambda msg, level=RNS.LOG_NOTICE, *a, **k: logs.append(str(msg)))
+
+    def stop_after_the_frame(data):
+        iface._run = False
+        LoRaSPIInterface.process_incoming(iface, data)
+    iface.process_incoming = stop_after_the_frame
+    iface._rx_loop()
+    assert iface.rx_crc_drops == 2
+    assert [m for m in logs if "bad CRC" in m][-1].endswith("(2 so far)")
+    assert not [m for m in logs if "RX loop error" in m]
+    assert iface.owner.inbound_packets == [b"ok"]

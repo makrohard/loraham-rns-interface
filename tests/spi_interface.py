@@ -56,6 +56,7 @@ def bare_interface(tmp_path, radio):
     iface.radio, iface.duty = radio, FakeDuty()
     iface.sf, iface.bandwidth, iface.cr, iface.preamble = 8, 125000, 5, 8
     iface.rxb = iface.txb = 0
+    iface.rx_crc_drops = 0
     iface.last_rssi = iface.last_snr = None
     iface._tx_queue = deque()
     iface._tx_event = threading.Event()

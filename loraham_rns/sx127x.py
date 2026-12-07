@@ -6,7 +6,7 @@ including boards with no RESET line.
 
 import time
 
-from .radio import MAX_PAYLOAD, Radio, RadioError
+from .radio import CRC_ERROR, MAX_PAYLOAD, Radio, RadioError
 
 REG_FIFO, REG_OP_MODE = 0x00, 0x01
 REG_FRF_MSB, REG_PA_CONFIG, REG_OCP, REG_LNA = 0x06, 0x09, 0x0B, 0x0C
@@ -98,13 +98,13 @@ class SX127x(Radio):
         self._mode(MODE_RX_CONT)
 
     def poll_rx(self):
-        """(payload, rssi, snr) or None. Clears the flags it consumes."""
+        """(payload, rssi, snr), CRC_ERROR or None. Clears the flags it consumes."""
         flags = self.read(REG_IRQ_FLAGS)
         if not flags & IRQ_RX_DONE:
             return None
         self.write(REG_IRQ_FLAGS, IRQ_RX_DONE | IRQ_CRC_ERROR)
         if flags & IRQ_CRC_ERROR:
-            return None
+            return CRC_ERROR
         nb = self.read(REG_RX_NB_BYTES)
         self.write(REG_FIFO_ADDR_PTR, self.read(REG_FIFO_RX_CURRENT))
         data = bytes(self.bus.xfer([REG_FIFO & 0x7F] + [0x00] * nb)[1:])

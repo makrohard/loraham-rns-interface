@@ -12,6 +12,8 @@ import gpiod
 from gpiod.line import Bias, Direction, Edge, Value
 
 MAX_PAYLOAD = 255
+# What poll_rx returns for a received frame whose CRC check failed (None = nothing received).
+CRC_ERROR = object()
 
 
 class RadioError(RuntimeError):

@@ -8,7 +8,14 @@ the Waveshare probe fail in a way that looks like absent hardware.
 
 import pytest
 
-from loraham_rns.sx126x import CMD_WRITE_REGISTER, REG_LORA_SYNC_WORD_MSB, SX1262
+from loraham_rns.radio import CRC_ERROR
+from loraham_rns.sx126x import (
+    CMD_WRITE_REGISTER,
+    IRQ_CRC_ERR,
+    IRQ_RX_DONE,
+    REG_LORA_SYNC_WORD_MSB,
+    SX1262,
+)
 
 
 class FakeBus:
@@ -50,6 +57,12 @@ def test_query_returns_exactly_nbytes():
 def test_irq_status_is_decoded_from_the_right_offset():
     r = _radio([0x00, 0x02])            # IRQ_RX_DONE
     assert r._irq_status() == 0x0002
+
+
+def test_a_frame_with_a_bad_crc_is_told_apart_from_nothing_received():
+    irq = IRQ_RX_DONE | IRQ_CRC_ERR
+    assert _radio([irq >> 8, irq & 0xFF]).poll_rx() is CRC_ERROR
+    assert _radio([0x00, 0x00]).poll_rx() is None
 
 
 def test_sync_word_readback_matches_what_was_written():

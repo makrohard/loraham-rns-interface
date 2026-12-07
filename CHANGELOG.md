@@ -1,3 +1,6 @@
+# 0.4.3
+- Direct SPI: a frame with a bad CRC is logged with a running count (was dropped silently).
+
 # 0.4.2
 - loraham-rns-client: the check no longer brings the config's interfaces (the radio) up when the
   instance's address is taken but not accepting connections.
