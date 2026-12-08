@@ -58,6 +58,8 @@ def test_a_frame_with_a_bad_crc_is_counted_and_logged(tmp_path, monkeypatch):
 
     class _Polls(FakeRadio):
         def poll_rx(self):
+            if not heard:
+                iface._run = False      # the fake input is over: end the loop even if the frame was lost
             return heard.pop(0) if heard else None
     iface = bare_interface(tmp_path, _Polls(heard=None, confirm=True))
     logs = []
