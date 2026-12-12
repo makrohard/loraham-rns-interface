@@ -1,3 +1,7 @@
+# 0.4.4
+- Every `listen_ip` is checked (was the last one); SPI `preamble` must be 6-512 (as on the daemon); the
+  location plugin drops a gpsd line over 64 KiB.
+
 # 0.4.3
 - Direct SPI: a frame with a bad CRC is logged with a running count (was dropped silently).
 
