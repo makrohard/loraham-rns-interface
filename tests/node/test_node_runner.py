@@ -10,16 +10,27 @@ from loraham_rns import node
 from loraham_rns.daemon import LoRaDaemonInterface
 
 
+def _write_config(tmp_path, *listens):
+    """An RNS config with one TCP server interface per listen_ip value, as RNS reads it."""
+    lines = ["[reticulum]", "  share_instance = Yes", "[interfaces]"]
+    for i, listen in enumerate(listens):
+        lines += [f"  [[Client {i}]]", "    type = TCPServerInterface", f"    listen_ip = {listen}"]
+    (tmp_path / "config").write_text("\n".join(lines) + "\n")
+
+
 @pytest.mark.parametrize("listen,refused", [
     ("127.0.0.1", False), ("127.0.1.1", False), ("localhost", False), ("::1", False),
     ("localhost.example", True), ("127.0.0.1.evil.net", True),
     ("192.168.1.5", True), ("0.0.0.0", True),
+    ("127.0.0.1  # local only", False), ("'127.0.0.1'", False), ('"::1"', False),
+    ("0.0.0.0  # all networks", True),
 ])
 def test_only_a_real_loopback_bind_is_accepted(tmp_path, listen, refused):
-    """A prefix test accepted `localhost.example` and `127.0.0.1.evil.net`."""
+    """A prefix test accepted `localhost.example` and `127.0.0.1.evil.net`; quotes and an inline
+    comment read as RNS reads them."""
     from loraham_rns.node import _unsafe_exposure
 
-    (tmp_path / "config").write_text(f'listen_ip = {listen}\n')
+    _write_config(tmp_path, listen)
     msg = _unsafe_exposure(str(tmp_path), "192.168.0.0/24")
     assert bool(msg) is refused, msg
 
@@ -31,7 +42,7 @@ def test_every_listener_is_judged_not_only_the_last(tmp_path, first, second, ref
     """Only the last listen_ip was judged: a LAN bind before a loopback one passed."""
     from loraham_rns.node import _unsafe_exposure
 
-    (tmp_path / "config").write_text(f'listen_ip = {first}\nlisten_ip = {second}\n')
+    _write_config(tmp_path, first, second)
     msg = _unsafe_exposure(str(tmp_path), "192.168.0.0/24")
     assert bool(msg) is refused, msg
     if refused:

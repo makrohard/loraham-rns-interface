@@ -19,6 +19,7 @@ import sys
 import time
 
 import RNS
+from RNS.vendor.configobj import ConfigObj, ConfigObjError
 
 EXIT_OK = 0
 EXIT_NOT_OWNER = 3          # attached to a foreign shared instance
@@ -114,17 +115,16 @@ def _unsafe_exposure(configdir, client_allow):
     """Remote client access needs BOTH a non-loopback bind and an allow-list.
     A bind opened without one would be an unauthenticated RNS interface reachable
     from the LAN, so refuse rather than start."""
+    # Read with the parser RNS itself uses, so quotes and inline comments read the same.
+    # A file RNS cannot parse stops RNS itself (it panics), so it passes here.
     try:
-        with open(os.path.join(configdir, "config")) as fh:
-            # Every listen_ip line counts, not only the last: a LAN bind before a
-            # loopback one is still a LAN bind.
-            listens = []
-            for line in fh:
-                key, _, val = line.partition("=")
-                if key.strip() == "listen_ip":
-                    listens.append(val.strip().strip('"'))
-    except OSError:
+        config = ConfigObj(os.path.join(configdir, "config"))
+    except (OSError, ConfigObjError):
         return ""
+    # Every interface's listen_ip counts, not only the last: a LAN bind before a
+    # loopback one is still a LAN bind.
+    interfaces = config.get("interfaces") or {}
+    listens = [str(sub.get("listen_ip", "")) for sub in interfaces.values() if isinstance(sub, dict)]
     for listen in listens:
         if not listen:
             continue
