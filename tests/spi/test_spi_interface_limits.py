@@ -1,5 +1,8 @@
 """The direct-SPI interface's limits towards RNS: a bounded outbound queue, a fixed hardware MTU
-that leaves room for the IFAC bytes, and a counted, logged drop of a frame with a bad CRC."""
+that leaves room for the IFAC bytes, a counted, logged drop of a frame with a bad CRC, and the
+preamble range it accepts."""
+
+import pytest
 
 
 def test_the_outbound_queue_is_bounded():
@@ -74,3 +77,33 @@ def test_a_frame_with_a_bad_crc_is_counted_and_logged(tmp_path, monkeypatch):
     assert [m for m in logs if "bad CRC" in m][-1].endswith("(2 so far)")
     assert not [m for m in logs if "RX loop error" in m]
     assert iface.owner.inbound_packets == [b"ok"]
+
+
+@pytest.mark.parametrize("extra,refused", [
+    ({"preamble": -1}, True), ({"preamble": 5}, True), ({"preamble": 513}, True),
+    ({"preamble": 6}, False), ({"preamble": 512}, False), ({"rnode_framing": "yes"}, False),
+])
+def test_a_preamble_outside_6_to_512_refuses_the_interface(tmp_path, monkeypatch, extra, refused):
+    """The daemon backend bounds the preamble to 6-512; the SPI path took any integer, and -1
+    booked a negative airtime."""
+    import RNS
+    from spi_interface import FakeOwner, spi_config
+
+    from loraham_rns.interface import LoRaSPIInterface
+
+    monkeypatch.setattr(RNS.Interfaces.Interface.Interface, "__init__", lambda self: None)
+
+    class _Stop(Exception):
+        pass
+
+    def _no_bus(*a, **k):
+        raise _Stop()
+
+    monkeypatch.setattr("loraham_rns.interface.SpiBus", _no_bus)
+    iface = LoRaSPIInterface.__new__(LoRaSPIInterface)
+    if refused:
+        with pytest.raises(ValueError, match="preamble must be between 6 and 512"):
+            iface.__init__(FakeOwner(), spi_config(tmp_path, **extra))
+    else:
+        with pytest.raises(_Stop):
+            iface.__init__(FakeOwner(), spi_config(tmp_path, **extra))

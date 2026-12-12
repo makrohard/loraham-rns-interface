@@ -125,7 +125,8 @@ target (6 ms above 30 kbps), never fewer than 18 — 18 at SF8/BW125, 24 at
 SF7/BW125, 94 at SF7/BW500. An SX127x receiver only locks when its own
 preamble setting is at least as long as the transmitter's (measured on the 433
 and 868 modules at SF8/BW125: programmed with 8 the box heard nothing from an
-RNode; with 18, every frame). The SX126x side does not care.
+RNode; with 18, every frame). The SX126x side does not care. `preamble` takes
+6-512 symbols on both backends; a value outside refuses the interface.
 
 Two deliberate departures from the firmware, both on the side of discarding: a
 pending first fragment older than four full frames' airtime (never under 5 s)

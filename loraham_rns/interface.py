@@ -155,6 +155,10 @@ class LoRaSPIInterface(RNS.Interfaces.Interface.Interface):
         # firmware's value for these settings unless the operator sets one.
         self.preamble = int(c.get("preamble", rnode_preamble(self.sf, self.bandwidth, self.cr)
                                   if self.rnode_framing else 8))
+        # The bound of the daemon backend (section.py): the radios take 16 bits, and a
+        # negative value would book a negative airtime.
+        if not 6 <= self.preamble <= 512:
+            raise ValueError("preamble must be between 6 and 512")
         self.max_packet = FRAMED_MTU if self.rnode_framing else MAX_PAYLOAD
         # RNS adds the IFAC bytes in Transport.transmit(), AFTER the packet is packed
         # (Transport.py: `raw = ... + ifac`). Advertising the full 255 therefore had a
