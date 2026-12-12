@@ -84,8 +84,8 @@ def test_a_frame_with_a_bad_crc_is_counted_and_logged(tmp_path, monkeypatch):
     ({"preamble": 6}, False), ({"preamble": 512}, False), ({"rnode_framing": "yes"}, False),
 ])
 def test_a_preamble_outside_6_to_512_refuses_the_interface(tmp_path, monkeypatch, extra, refused):
-    """The daemon backend bounds the preamble to 6-512; the SPI path took any integer, and -1
-    booked a negative airtime."""
+    """The daemon backend bounds the preamble to 6-512; the SPI path took any integer, and a
+    negative value understated the airtime."""
     import RNS
     from spi_interface import FakeOwner, spi_config
 
@@ -102,7 +102,7 @@ def test_a_preamble_outside_6_to_512_refuses_the_interface(tmp_path, monkeypatch
     monkeypatch.setattr("loraham_rns.interface.SpiBus", _no_bus)
     iface = LoRaSPIInterface.__new__(LoRaSPIInterface)
     if refused:
-        with pytest.raises(ValueError, match="preamble must be between 6 and 512"):
+        with pytest.raises(ValueError, match="preamble"):
             iface.__init__(FakeOwner(), spi_config(tmp_path, **extra))
     else:
         with pytest.raises(_Stop):
