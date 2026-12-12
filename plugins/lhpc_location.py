@@ -35,6 +35,10 @@ DEFAULTS = {
     "max_age": "30",                  # seconds; older fixes are treated as none
 }
 
+# A gpsd line is well under 2 KiB; a peer that sends this much without a newline is
+# not gpsd, so the link is dropped (the Source loop reconnects).
+GPSD_LINE_MAX = 64 * 1024
+
 
 def _load_conf():
     conf = dict(DEFAULTS)
@@ -143,6 +147,8 @@ class GpsdSource(Source):
                 if not chunk:
                     return
                 buf += chunk
+                if len(buf) > GPSD_LINE_MAX:
+                    return
                 while b"\n" in buf:
                     line, _, buf = buf.partition(b"\n")
                     try:

@@ -50,31 +50,49 @@ def test_nmea_knots_become_kmh(plugin, tmp_path, monkeypatch):
 def test_gpsd_metres_per_second_become_kmh(plugin, monkeypatch):
     """gpsd's TPV speed is m/s: 10 m/s is 36 km/h (it was once passed through unchanged)."""
     tpv = json.dumps({"class": "TPV", "lat": 48.1, "lon": 11.5, "speed": 10.0}).encode() + b"\n"
-
-    class Sock:
-        def __init__(self):
-            self.chunks = [tpv, b""]
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def sendall(self, data):
-            pass
-
-        def settimeout(self, t):
-            pass
-
-        def recv(self, n):
-            return self.chunks.pop(0)
-
-    monkeypatch.setattr(plugin, "socket", types.SimpleNamespace(create_connection=lambda *a, **k: Sock()))
-    src = plugin.GpsdSource.__new__(plugin.GpsdSource)      # the reader without its thread
-    src.conf, src.fix, src._run = {"gpsd_host": "127.0.0.1", "gpsd_port": "2947"}, None, True
+    src = _gpsd_reader(plugin, monkeypatch, _GpsdSock([tpv, b""]))
     src.read_once()
     assert src.fix.speed == pytest.approx(36.0)
+
+
+def test_an_endless_gpsd_line_ends_the_read(plugin, monkeypatch):
+    """The reader buffered until a newline came, without a limit: a peer that never sends one
+    grew the buffer for ever. Past 64 KiB the read ends and the link is reopened."""
+    tpv = b"\n" + json.dumps({"class": "TPV", "lat": 48.1, "lon": 11.5}).encode() + b"\n"
+    sock = _GpsdSock([b"x" * 4096] * 17 + [tpv, b""])
+    src = _gpsd_reader(plugin, monkeypatch, sock)
+    src.read_once()
+    assert src.fix is None
+    assert sock.chunks == [tpv, b""], "the read must end before the next line"
+
+
+class _GpsdSock:
+    """A gpsd connection that hands out the given recv() chunks in order."""
+
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def sendall(self, data):
+        pass
+
+    def settimeout(self, t):
+        pass
+
+    def recv(self, n):
+        return self.chunks.pop(0)
+
+
+def _gpsd_reader(plugin, monkeypatch, sock):
+    monkeypatch.setattr(plugin, "socket", types.SimpleNamespace(create_connection=lambda *a, **k: sock))
+    src = plugin.GpsdSource.__new__(plugin.GpsdSource)      # the reader without its thread
+    src.conf, src.fix, src._run = {"gpsd_host": "127.0.0.1", "gpsd_port": "2947"}, None, True
+    return src
 
 
 class _Sensor:
