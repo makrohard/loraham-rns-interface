@@ -116,29 +116,33 @@ def _unsafe_exposure(configdir, client_allow):
     from the LAN, so refuse rather than start."""
     try:
         with open(os.path.join(configdir, "config")) as fh:
-            listen = ""
+            # Every listen_ip line counts, not only the last: a LAN bind before a
+            # loopback one is still a LAN bind.
+            listens = []
             for line in fh:
                 key, _, val = line.partition("=")
                 if key.strip() == "listen_ip":
-                    listen = val.strip().strip('"')
+                    listens.append(val.strip().strip('"'))
     except OSError:
         return ""
-    if not listen:
-        return ""
-    # EXACT parse, not a prefix test: "localhost.example" and "127.0.0.1.evil.net"
-    # both passed `startswith("127.0.0.1"/"localhost")` and read as loopback.
-    try:
-        loopback = ipaddress.ip_address(listen).is_loopback
-    except ValueError:
-        loopback = listen == "localhost"
-    if loopback:
-        return ""
-    # An allow-list is FIREWALL INTENT, not enforcement: the managed firewall may be
-    # absent, stale or never applied. RNS client access carries no authentication, so
-    # a non-loopback bind is refused outright in this release regardless of it.
-    return (f"client access is bound to {listen} — this release binds RNS client access "
-            f"to loopback only, because it has no authentication of its own and an "
-            f"allow-list is not enforcement. Bind 127.0.0.1 and reach it over SSH.")
+    for listen in listens:
+        if not listen:
+            continue
+        # EXACT parse, not a prefix test: "localhost.example" and "127.0.0.1.evil.net"
+        # both passed `startswith("127.0.0.1"/"localhost")` and read as loopback.
+        try:
+            loopback = ipaddress.ip_address(listen).is_loopback
+        except ValueError:
+            loopback = listen == "localhost"
+        if loopback:
+            continue
+        # An allow-list is FIREWALL INTENT, not enforcement: the managed firewall may be
+        # absent, stale or never applied. RNS client access carries no authentication, so
+        # a non-loopback bind is refused outright in this release regardless of it.
+        return (f"client access is bound to {listen} — this release binds RNS client access "
+                f"to loopback only, because it has no authentication of its own and an "
+                f"allow-list is not enforcement. Bind 127.0.0.1 and reach it over SSH.")
+    return ""
 
 
 def _find(name):

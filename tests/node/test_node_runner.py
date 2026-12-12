@@ -24,6 +24,20 @@ def test_only_a_real_loopback_bind_is_accepted(tmp_path, listen, refused):
     assert bool(msg) is refused, msg
 
 
+@pytest.mark.parametrize("first,second,refused", [
+    ("0.0.0.0", "127.0.0.1", True), ("127.0.0.1", "0.0.0.0", True), ("127.0.0.1", "::1", False),
+])
+def test_every_listener_is_judged_not_only_the_last(tmp_path, first, second, refused):
+    """Only the last listen_ip was judged: a LAN bind before a loopback one passed."""
+    from loraham_rns.node import _unsafe_exposure
+
+    (tmp_path / "config").write_text(f'listen_ip = {first}\nlisten_ip = {second}\n')
+    msg = _unsafe_exposure(str(tmp_path), "192.168.0.0/24")
+    assert bool(msg) is refused, msg
+    if refused:
+        assert "0.0.0.0" in msg
+
+
 @pytest.mark.parametrize("daemon_backend,ticks", [(False, 1), (True, 3)])
 def test_offline_ends_the_runner_only_where_offline_is_a_fault(tmp_path, monkeypatch, daemon_backend, ticks):
     """The direct-SPI interface goes offline only with a fault: the runner exits at once. The daemon
