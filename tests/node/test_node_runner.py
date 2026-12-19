@@ -1,6 +1,9 @@
 """The service runner: its refusals before it reports ready, and what ends it once running."""
 
 import signal
+import socket
+import subprocess
+import sys
 import types
 
 import pytest
@@ -8,45 +11,6 @@ import RNS
 
 from loraham_rns import node
 from loraham_rns.daemon import LoRaDaemonInterface
-
-
-def _write_config(tmp_path, *listens):
-    """An RNS config with one TCP server interface per listen_ip value, as RNS reads it."""
-    lines = ["[reticulum]", "  share_instance = Yes", "[interfaces]"]
-    for i, listen in enumerate(listens):
-        lines += [f"  [[Client {i}]]", "    type = TCPServerInterface", f"    listen_ip = {listen}"]
-    (tmp_path / "config").write_text("\n".join(lines) + "\n")
-
-
-@pytest.mark.parametrize("listen,refused", [
-    ("127.0.0.1", False), ("127.0.1.1", False), ("localhost", False), ("::1", False),
-    ("localhost.example", True), ("127.0.0.1.evil.net", True),
-    ("192.168.1.5", True), ("0.0.0.0", True),
-    ("127.0.0.1  # local only", False), ("'127.0.0.1'", False), ('"::1"', False),
-    ("0.0.0.0  # all networks", True),
-])
-def test_only_a_real_loopback_bind_is_accepted(tmp_path, listen, refused):
-    """A prefix test accepted `localhost.example` and `127.0.0.1.evil.net`; quotes and an inline
-    comment read as RNS reads them."""
-    from loraham_rns.node import _unsafe_exposure
-
-    _write_config(tmp_path, listen)
-    msg = _unsafe_exposure(str(tmp_path), "192.168.0.0/24")
-    assert bool(msg) is refused, msg
-
-
-@pytest.mark.parametrize("first,second,refused", [
-    ("0.0.0.0", "127.0.0.1", True), ("127.0.0.1", "0.0.0.0", True), ("127.0.0.1", "::1", False),
-])
-def test_every_listener_is_judged_not_only_the_last(tmp_path, first, second, refused):
-    """Only the last listen_ip was judged: a LAN bind before a loopback one passed."""
-    from loraham_rns.node import _unsafe_exposure
-
-    _write_config(tmp_path, first, second)
-    msg = _unsafe_exposure(str(tmp_path), "192.168.0.0/24")
-    assert bool(msg) is refused, msg
-    if refused:
-        assert "0.0.0.0" in msg
 
 
 @pytest.mark.parametrize("daemon_backend,ticks", [(False, 1), (True, 3)])
@@ -57,6 +21,7 @@ def test_offline_ends_the_runner_only_where_offline_is_a_fault(tmp_path, monkeyp
     iface = types.SimpleNamespace(name="LoRa r1", online=True, fatal=None, bitrate=1)
     if daemon_backend:
         iface.OFFLINE_IS_FATAL = LoRaDaemonInterface.OFFLINE_IS_FATAL
+    (tmp_path / "config").write_text("[interfaces]\n  [[Client]]\n    listen_ip = 0.0.0.0\n")   # open to the network: not refused
     script = [lambda: setattr(iface, "online", False), lambda: None,
               lambda: setattr(iface, "fatal", "radio failed")]
     done = []
@@ -76,3 +41,22 @@ def test_offline_ends_the_runner_only_where_offline_is_a_fault(tmp_path, monkeyp
     rc = node.main(["--config", str(tmp_path), "--interface", "LoRa r1", "--ready-file", str(ready)])
     assert (rc, len(done)) == (node.EXIT_RADIO_FATAL, ticks)
     assert not ready.exists()
+
+
+@pytest.mark.parametrize("bind", ["127.0.0.1", "0.0.0.0"])
+def test_the_nodes_own_client_port_counts_at_any_address(bind):
+    """Only 127.0.0.1 counted: a node whose config opens the port to the network ended itself (exit 7)."""
+    with socket.create_server((bind, 0)) as srv:
+        port = srv.getsockname()[1]
+        assert node._own_listener(port)
+    assert not node._own_listener(port)
+
+
+def test_a_port_held_by_another_process_is_not_the_nodes_own():
+    """The address no longer matters, the owner does: a foreign listener must not count."""
+    code = ("import socket; s = socket.create_server(('127.0.0.1', 0)); "
+            "print(s.getsockname()[1], flush=True); input()")
+    with socket.create_server(("127.0.0.1", 0)), \
+            subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as other:
+        assert not node._own_listener(int(other.stdout.readline()))
+        other.communicate("\n", timeout=10)

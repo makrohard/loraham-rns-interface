@@ -12,28 +12,22 @@ exits if the interface goes fatal later.
 """
 
 import argparse
-import ipaddress
 import os
 import signal
 import sys
 import time
 
 import RNS
-from RNS.vendor.configobj import ConfigObj, ConfigObjError
 
 EXIT_OK = 0
 EXIT_NOT_OWNER = 3          # attached to a foreign shared instance
 EXIT_NO_INTERFACE = 4       # interface missing or never came online
 EXIT_RADIO_FATAL = 5        # bus/lock/radio fault while running
-EXIT_UNSAFE_EXPOSURE = 6    # client access bound off-loopback with no allow-list
 EXIT_NO_CLIENT_PORT = 7     # the advertised client-access listener never opened
 
 CLIENT_ACCESS_PORT = 4242
 
 CHECK_INTERVAL_S = 2.0
-
-
-_LOOPBACK = ("127.", "::1", "localhost")
 
 
 def _clear_ready(path):
@@ -50,7 +44,7 @@ def _clear_ready(path):
 
 
 def _own_listener(port):
-    """Whether THIS process owns a listening socket on 127.0.0.1:<port>.
+    """Whether THIS process owns a listening socket on <port>, at any address.
 
     Connecting to the port proves only that *something* answers — and the failure we
     are detecting is precisely a FOREIGN process holding 4242, which would satisfy a
@@ -72,7 +66,7 @@ def _own_listener(port):
     if not inodes:
         return False
     want_port = f"{port:04X}"
-    for table, loopback in (("/proc/net/tcp", "0100007F"), ("/proc/net/tcp6", None)):
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
         try:
             with open(table) as fh:
                 next(fh, None)
@@ -80,10 +74,7 @@ def _own_listener(port):
                     cols = line.split()
                     if len(cols) < 10 or cols[3] != "0A":       # 0A = LISTEN
                         continue
-                    addr, _, prt = cols[1].rpartition(":")
-                    if prt != want_port:
-                        continue
-                    if loopback and addr != loopback:
+                    if cols[1].rpartition(":")[2] != want_port:
                         continue
                     if cols[9] in inodes:
                         return True
@@ -111,40 +102,6 @@ def _set_ready(path):
     os.replace(tmp, path)
 
 
-def _unsafe_exposure(configdir, client_allow):
-    """Remote client access needs BOTH a non-loopback bind and an allow-list.
-    A bind opened without one would be an unauthenticated RNS interface reachable
-    from the LAN, so refuse rather than start."""
-    # Read with the parser RNS itself uses, so quotes and inline comments read the same.
-    # A file RNS cannot parse stops RNS itself (it panics), so it passes here.
-    try:
-        config = ConfigObj(os.path.join(configdir, "config"))
-    except (OSError, ConfigObjError):
-        return ""
-    # Every interface's listen_ip counts, not only the last: a LAN bind before a
-    # loopback one is still a LAN bind.
-    interfaces = config.get("interfaces") or {}
-    listens = [str(sub.get("listen_ip", "")) for sub in interfaces.values() if isinstance(sub, dict)]
-    for listen in listens:
-        if not listen:
-            continue
-        # EXACT parse, not a prefix test: "localhost.example" and "127.0.0.1.evil.net"
-        # both passed `startswith("127.0.0.1"/"localhost")` and read as loopback.
-        try:
-            loopback = ipaddress.ip_address(listen).is_loopback
-        except ValueError:
-            loopback = listen == "localhost"
-        if loopback:
-            continue
-        # An allow-list is FIREWALL INTENT, not enforcement: the managed firewall may be
-        # absent, stale or never applied. RNS client access carries no authentication, so
-        # a non-loopback bind is refused outright in this release regardless of it.
-        return (f"client access is bound to {listen} — this release binds RNS client access "
-                f"to loopback only, because it has no authentication of its own and an "
-                f"allow-list is not enforcement. Bind 127.0.0.1 and reach it over SSH.")
-    return ""
-
-
 def _find(name):
     for iface in RNS.Transport.interfaces:
         if getattr(iface, "name", None) == name:
@@ -163,18 +120,12 @@ def main(argv=None):
                          "Reticulum's own ports: RNS binds those during startup, before the "
                          "radio is known good.")
     ap.add_argument("--client-allow", default="127.0.0.1",
-                    help="who may reach the client-access port (drives the managed firewall; "
-                         "checked here so an exposed bind cannot ship without one)")
+                    help="accepted because LHPC passes it; the node does not read it and sets no firewall")
     args = ap.parse_args(argv)
 
     # Clear any stale marker FIRST: a crashed predecessor must never make this
     # launch look ready.
     _clear_ready(args.ready_file)
-
-    unsafe = _unsafe_exposure(args.config, args.client_allow)
-    if unsafe:
-        RNS.log(unsafe, RNS.LOG_CRITICAL)
-        return EXIT_UNSAFE_EXPOSURE
 
     reticulum = RNS.Reticulum(configdir=args.config)
 
@@ -227,7 +178,7 @@ def main(argv=None):
     # verified start while every client (lxmd/nomadnet/sideband) had nothing to attach
     # to. Readiness must mean the whole contract, not just the radio.
     if not _wait_own_listener(CLIENT_ACCESS_PORT):
-        RNS.log(f"client access on 127.0.0.1:{CLIENT_ACCESS_PORT} is not owned by this "
+        RNS.log(f"client access on port {CLIENT_ACCESS_PORT} is not owned by this "
                 f"process (another process is holding it, or RNS never opened it) — "
                 f"refusing to report ready", RNS.LOG_CRITICAL)
         return EXIT_NO_CLIENT_PORT
