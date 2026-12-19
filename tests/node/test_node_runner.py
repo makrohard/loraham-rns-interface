@@ -38,7 +38,8 @@ def test_offline_ends_the_runner_only_where_offline_is_a_fault(tmp_path, monkeyp
                                                             time=node.time.time))
     monkeypatch.setattr(signal, "signal", lambda *a: None)
     ready = tmp_path / "ready"
-    rc = node.main(["--config", str(tmp_path), "--interface", "LoRa r1", "--ready-file", str(ready)])
+    rc = node.main(["--config", str(tmp_path), "--interface", "LoRa r1", "--ready-file", str(ready),
+                    "--client-allow", "127.0.0.1"])           # LHPC passes it; the node only accepts it
     assert (rc, len(done)) == (node.EXIT_RADIO_FATAL, ticks)
     assert not ready.exists()
 
