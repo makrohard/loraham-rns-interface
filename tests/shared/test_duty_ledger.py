@@ -267,3 +267,4 @@ def test_a_ledger_over_one_mebibyte_is_still_read(tmp_path):
     path.write_text(json.dumps(data))
     assert path.stat().st_size > 1 << 20
     assert acct.reserve(airtime) == (True, "")
+    assert len(json.loads(path.read_text())["entries"]) == 25001      # the old ones still count
