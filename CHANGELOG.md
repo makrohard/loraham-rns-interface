@@ -1,6 +1,7 @@
 # Unreleased
 - The node no longer refuses non-loopback `listen_ip` settings. The client port has no login of its own: limit
   access with your firewall.
+- A long run of short packets at a high airtime limit no longer blocks sending for good.
 
 # 0.4.4
 - Every `listen_ip` is checked (was the last one); SPI `preamble` must be 6-512 (as on the daemon); the

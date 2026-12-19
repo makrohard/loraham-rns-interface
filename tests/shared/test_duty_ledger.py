@@ -252,3 +252,18 @@ def test_the_long_limit_still_applies_to_a_lone_packet(tmp_path):
     acct = _acct(tmp_path, short_limit=100.0, long_limit=0.01)
     ok, why = acct.reserve(5.0)                  # 0.14 % of an hour > 0.01 % limit
     assert not ok and "long-term" in why
+
+
+def test_a_ledger_over_one_mebibyte_is_still_read(tmp_path):
+    """The reader stopped at 1 MiB while the writer had no limit: an hour of short packets at a
+    high duty limit blocked TX for good."""
+    airtime = 0.014143999999999999               # 20 bytes at SF7 / 500 kHz, as the interface computes it
+    acct = _acct(tmp_path, short_limit=100.0, long_limit=10.0)
+    assert acct.reserve(airtime)[0]
+    path = tmp_path / "airtime.json"
+    data = json.loads(path.read_text())
+    base = int(data["entries"][0][0]) - 1800 + 0.1234567   # half an hour ago; the fraction fixes the file size
+    data["entries"] = [[base + i * 0.05, airtime] for i in range(25000)]
+    path.write_text(json.dumps(data))
+    assert path.stat().st_size > 1 << 20
+    assert acct.reserve(airtime) == (True, "")

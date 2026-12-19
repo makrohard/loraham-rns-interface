@@ -118,7 +118,7 @@ class DutyAccount:
                 if not stat.S_ISREG(st.st_mode):
                     raise DutyError(f"airtime state {self.path} is not a regular file")
                 with os.fdopen(os.dup(lfd), "rb") as fh:
-                    raw = fh.read(1 << 20)
+                    raw = fh.read()
             finally:
                 os.close(lfd)
         except FileNotFoundError:
