@@ -1,4 +1,4 @@
-# Unreleased
+# 0.4.5
 - The node no longer refuses non-loopback `listen_ip` settings. The client port has no login of its own: limit
   access with your firewall.
 - A long run of short packets at a high airtime limit no longer blocks sending for good.
